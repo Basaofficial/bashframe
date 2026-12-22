@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.Okvir" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#7C8CFF</item>
+        <item name="android:colorPrimary">#1B1F4A</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+    </style>
+    <color name="bg">#0B0D1C</color>
+    <color name="icon_bg">#1B1F4A</color>
+</resources>

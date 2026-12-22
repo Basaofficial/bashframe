@@ -1,0 +1,49 @@
+name: Build Bash Frame APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Test mreže
+        run: |
+          mkdir -p /tmp/t
+          javac -d /tmp/t app/src/main/java/com/basa/bashframe/{Proto,Server,Client}.java test/com/basa/bashframe/NetTest.java
+          java -cp /tmp/t com.basa.bashframe.NetTest
+
+      - name: Build APK
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/release/app-release.apk BashFrame.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BashFrame-apk
+          path: BashFrame.apk
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Bash Frame v1.0.${{ github.run_number }}
+          files: BashFrame.apk
+          make_latest: true
