@@ -24,6 +24,8 @@ public class ShowActivity extends Activity {
     private volatile String host, phoneId;
     private volatile byte[] key;
 
+    private Direct p2p;
+
     // slike; mijenja se samo na glavnoj niti
     private Media.Show show;
     private List<Media.Item> order = new ArrayList<>();
@@ -113,7 +115,7 @@ public class ShowActivity extends Activity {
         root.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_UP) {
                 float x = e.getX() / v.getWidth();
-                if (x < 0.3f) step(-1); else if (x > 0.7f) step(1); else if (!local && host == null && onScreen < 0) askAddress(); else pause();
+                if (x < 0.3f) step(-1); else if (x > 0.7f) step(1); else if (!local && host == null && onScreen < 0) choose(); else pause();
             }
             return true;
         });
@@ -130,6 +132,7 @@ public class ShowActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         alive = true;
+        manual = false;
         Point s = new Point();
         getWindowManager().getDefaultDisplay().getRealSize(s);
         boxW = Math.max(1280, s.x);
@@ -144,6 +147,8 @@ public class ShowActivity extends Activity {
     @Override protected void onStop() {
         super.onStop();
         alive = false;
+        if (p2p != null) p2p.close();
+        p2p = null;
         h.removeCallbacksAndMessages(null);
         loader.shutdownNow();
         net.shutdownNow();
@@ -197,6 +202,7 @@ public class ShowActivity extends Activity {
                 if (!alive) return;
                 if (p == null) {
                     fails++;
+                    if (fails == 1 || fails % 10 == 0) post(this::rejoin);
                     post(() -> lost());
                     if (!sleep(3000)) return;
                     continue;
@@ -272,8 +278,91 @@ public class ShowActivity extends Activity {
             message("Tražim mobitel…", ip.isEmpty()
                     ? "TV nije spojen na mrežu.\nSpoji ga na isti Wi-Fi kao mobitel."
                     : "Na mobitelu otvori Bash Frame i uključi „Dijeli na TV“.\nAdresa ovog TV-a: " + ip.get(0)
-                            + "\n\nNe nalazi ga? Pritisni OK i upiši adresu mobitela.");
+                            + "\n\nNe nalazi ga? Pritisni OK.");
         }
+    }
+
+    private void choose() {
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Kako spojiti mobitel?")
+                .setItems(new String[]{"Bez rutera (direktna veza)", "Upiši adresu mobitela"},
+                        (d, i) -> { if (i == 0) direct(); else askAddress(); }).show();
+    }
+
+    /** Wi-Fi Direct: TV i mobitel se spoje bez rutera. */
+    private void direct() {
+        if (!Direct.supported(this)) {
+            hold("Ovaj TV nema Wi-Fi Direct", "Probaj Smart View ili DeX s mobitela.");
+            return;
+        }
+        if (!Direct.allowed(this)) {
+            manual = true;
+            requestPermissions(Build.VERSION.SDK_INT >= 33 ? new String[]{Direct.permission()}
+                    : new String[]{Direct.permission(), "android.permission.ACCESS_COARSE_LOCATION"}, 3);
+            return;
+        }
+        if (Direct.locationOff(this)) {
+            hold("Uključi lokaciju na TV-u", "Android je traži za pretragu uređaja.\nPostavke → Privatnost → Lokacija, pa probaj ponovo.");
+            return;
+        }
+        manual = true;
+        message("Tražim uređaje u blizini…", "Na mobitelu u Bash Frameu uključi „Direktna veza s TV-om“.");
+        if (p2p != null) p2p.close();
+        p2p = new Direct(this);
+        p2p.search(l -> {
+            if (!alive) return;
+            if (l.isEmpty()) {
+                hold("Nema uređaja u blizini", "Provjeri da je na mobitelu uključena „Direktna veza s TV-om“, pa pritisni OK.");
+                return;
+            }
+            String[] n = new String[l.size()];
+            for (int i = 0; i < n.length; i++) n[i] = l.get(i).deviceName == null || l.get(i).deviceName.isEmpty()
+                    ? l.get(i).deviceAddress : l.get(i).deviceName;
+            new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Izaberi svoj mobitel")
+                    .setItems(n, (d, i) -> join(l.get(i).deviceAddress, n[i]))
+                    .setOnCancelListener(d -> manual = false).show();
+        }, (ok, text) -> hold("Direktna veza ne radi", text));
+    }
+
+    private void join(String mac, String name) {
+        message("Spajam se: " + name, "Ako mobitel pita, prihvati zahtjev za spajanje.");
+        p2p.connect(mac, (ok, text) -> {
+            if (!alive) return;
+            if (!ok) { hold("Spajanje nije uspjelo", text); return; }
+            SharedPreferences.Editor e = Prefs.sp(this).edit().putString("p2p", mac);
+            if (text != null) e.putString("host", text);
+            e.commit();
+            manual = false;
+            message("Direktna veza radi", "Učitavam slike…");
+        });
+    }
+
+    /** Kad se veza izgubi, TV se sam vrati na isti mobitel. */
+    private void rejoin() {
+        String mac = Prefs.sp(this).getString("p2p", null);
+        if (mac == null || manual || host != null || !Direct.supported(this) || !Direct.allowed(this)
+                || Direct.locationOff(this)) return;
+        if (p2p != null) p2p.close();
+        final Direct d = p2p = new Direct(this);
+        d.search(l -> {
+            for (android.net.wifi.p2p.WifiP2pDevice x : l)
+                if (mac.equalsIgnoreCase(x.deviceAddress) && host == null && !manual)
+                    d.connect(mac, (ok, text) -> {
+                        if (ok && text != null) Prefs.sp(this).edit().putString("host", text).apply();
+                    });
+        }, (ok, text) -> {});
+    }
+
+    private void hold(String t, String s) {
+        manual = true;
+        message(t, s);
+        h.postDelayed(() -> manual = false, 15000);
+    }
+
+    @Override public void onRequestPermissionsResult(int r, String[] p, int[] g) {
+        super.onRequestPermissionsResult(r, p, g);
+        if (r != 3) return;
+        if (Direct.allowed(this)) direct();
+        else hold("Nedostaje dozvola", "Bez nje TV ne može tražiti mobitel u blizini.");
     }
 
     /** Ručno spajanje: kaže tačno gdje zapinje. */
@@ -307,7 +396,7 @@ public class ShowActivity extends Activity {
                             if (r.equals("off")) message("Mobitel se vidi, ali dijeljenje ne radi",
                                     "Na mobitelu isključi pa uključi „Dijeli na TV“.");
                             else message("Mobitel ne odgovara", "Adresa je pogrešna ili ruter ne dozvoljava da se uređaji vide."
-                                    + "\nProvjeri adresu ili spoji TV na hotspot mobitela.");
+                                    + "\nPritisni OK i izaberi „Bez rutera“.");
                             h.postDelayed(() -> manual = false, 15000);
                         });
                     }, "okvir-provjera").start();
@@ -557,7 +646,7 @@ public class ShowActivity extends Activity {
             case KeyEvent.KEYCODE_DPAD_RIGHT: case KeyEvent.KEYCODE_MEDIA_NEXT: step(1); return true;
             case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_MEDIA_PREVIOUS: step(-1); return true;
             case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_SPACE:
-            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: if (e.getRepeatCount() == 0) { if (!local && host == null && onScreen < 0) askAddress(); else pause(); } return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: if (e.getRepeatCount() == 0) { if (!local && host == null && onScreen < 0) choose(); else pause(); } return true;
             case KeyEvent.KEYCODE_DPAD_UP:
                 infoOn = !infoOn;
                 info.setVisibility(infoOn && show != null && show.clock && !order.isEmpty() ? View.VISIBLE : View.GONE);
@@ -571,7 +660,7 @@ public class ShowActivity extends Activity {
         List<String> n = new ArrayList<>();
         n.add(musicOn ? "Ugasi muziku" : "Upali muziku");
         n.add("Zatvori");
-        if (!local) { n.add("Spoji drugi mobitel"); n.add("Ovaj uređaj nije TV"); }
+        if (!local) { n.add("Spoji drugi mobitel"); n.add("Bez rutera (direktna veza)"); n.add("Ovaj uređaj nije TV"); }
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Bash Frame")
                 .setItems(n.toArray(new String[0]), (d, i) -> {
                     if (i == 0) {
@@ -580,6 +669,7 @@ public class ShowActivity extends Activity {
                         if (musicOn) music(); else stopMusic();
                     } else if (i == 1) finish();
                     else if (i == 2) forget();
+                    else if (i == 3) direct();
                     else {
                         Prefs.sp(this).edit().putString("role", "phone").commit();
                         startActivity(new Intent(this, MainActivity.class));

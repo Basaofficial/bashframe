@@ -21,10 +21,11 @@ public class ServeService extends Service implements Server.Backend {
 
     static volatile Ask ask;
     static volatile boolean running;
-    static volatile String error;
+    static volatile String error, direct;
     static final Map<String, Long> seen = new ConcurrentHashMap<>();
 
     private Server server;
+    private Direct p2p;
     private WifiManager.WifiLock wifi;
     private WifiManager.MulticastLock multi;
     private PowerManager.WakeLock cpu;
@@ -46,6 +47,7 @@ public class ServeService extends Service implements Server.Backend {
         if (k != null && ("yes" + k.code).equals(a)) k.answer(true);
         if (k != null && ("no" + k.code).equals(a)) k.answer(false);
         if (server != null) {
+            if ("direct".equals(a)) direct();
             if ("stop".equals(a)) {
                 Prefs.sp(this).edit().putBoolean("on", false).apply();
                 stopSelf();
@@ -83,11 +85,30 @@ public class ServeService extends Service implements Server.Backend {
         wifi.acquire();
         multi.acquire();
         cpu.acquire();
+        direct();
         return START_STICKY;
+    }
+
+    /** Uključi ili isključi direktnu vezu prema postavci. */
+    private void direct() {
+        boolean on = Prefs.sp(this).getBoolean("direct", false) && Direct.allowed(this);
+        if (!on) {
+            if (p2p != null) p2p.unhost();
+            p2p = null;
+            direct = null;
+            return;
+        }
+        if (p2p != null) p2p.close();
+        p2p = new Direct(this);
+        direct = "Pokrećem direktnu vezu…";
+        p2p.host((ok, text) -> direct = ok ? "Direktna veza je spremna. Na TV-u izaberi „Bez rutera“." : text);
     }
 
     @Override public void onDestroy() {
         running = false;
+        if (p2p != null) p2p.unhost();
+        p2p = null;
+        direct = null;
         Ask k = ask;
         if (k != null) k.answer(false);
         if (server != null) {

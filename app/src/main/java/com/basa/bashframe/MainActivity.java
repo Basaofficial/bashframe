@@ -87,6 +87,7 @@ public class MainActivity extends Activity {
             java.util.List<String> ip = Client.addresses();
             t = ip.isEmpty() ? "Mobitel nije na Wi-Fi-ju. Spoji ga na istu mrežu kao TV."
                     : "Uključeno. Otvori Bash Frame na TV-u.\nAdresa mobitela: " + android.text.TextUtils.join(" ili ", ip);
+            if (ServeService.direct != null) t = ServeService.direct;
             long now = System.currentTimeMillis();
             for (Map.Entry<String, Long> e : ServeService.seen.entrySet())
                 if (now - e.getValue() < 30000)
@@ -138,6 +139,14 @@ public class MainActivity extends Activity {
         }));
         status = Ui.text(this, "", 14, Ui.SOFT, false);
         c.addView(status);
+        if (Direct.supported(this)) c.addView(Ui.toggle(this, "Direktna veza s TV-om",
+                "Kad ruter ne da uređajima da se vide", sp.getBoolean("direct", false) && Direct.allowed(this), on -> {
+            sp.edit().putBoolean("direct", on).commit();
+            if (on && !Direct.allowed(this)) requestPermissions(Build.VERSION.SDK_INT >= 33
+                    ? new String[]{Direct.permission()}
+                    : new String[]{Direct.permission(), "android.permission.ACCESS_COARSE_LOCATION"}, 3);
+            else applyDirect();
+        }));
         if (Build.VERSION.SDK_INT >= 23 && !((PowerManager) getSystemService(POWER_SERVICE))
                 .isIgnoringBatteryOptimizations(getPackageName()))
             c.addView(Ui.button(this, "Radi i kad je ekran ugašen", false, () -> {
@@ -217,6 +226,13 @@ public class MainActivity extends Activity {
         refreshStatusOnly();
     }
 
+    private void applyDirect() {
+        Prefs.sp(this).edit().putBoolean("on", Prefs.sp(this).getBoolean("direct", false) || ServeService.running).commit();
+        if (ServeService.running) startService(new Intent(this, ServeService.class).setAction("direct"));
+        else if (Prefs.sp(this).getBoolean("direct", false)) ServeService.start(this);
+        h.post(this::build);
+    }
+
     private void refreshStatusOnly() { if (!ServeService.running) status.setText("Isključeno"); }
 
     /** Ako postoji drugi ekran (DeX, kabl, Smart View), otvori prikaz na njemu, a mobitel ostaje slobodan. */
@@ -243,7 +259,14 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int r, String[] p, int[] g) {
         super.onRequestPermissionsResult(r, p, g);
-        if (box != null) build();
+        if (box == null) return;
+        if (r == 3) {
+            if (!Direct.allowed(this)) {
+                Prefs.sp(this).edit().putBoolean("direct", false).commit();
+                Toast.makeText(this, "Bez te dozvole direktna veza ne radi.", Toast.LENGTH_LONG).show();
+            }
+            applyDirect();
+        } else build();
     }
 
     @Override protected void onActivityResult(int r, int res, Intent d) {
