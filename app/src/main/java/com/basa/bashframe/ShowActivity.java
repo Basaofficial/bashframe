@@ -39,7 +39,7 @@ public class ShowActivity extends Activity {
     private ImageView back, frontA, frontB;
     private TextView clock, date, caption, msgTitle, msgText, toast;
     private LinearLayout info, msg;
-    private boolean infoOn = true;
+    private boolean infoOn = true, saidLost;
 
     private MediaPlayer player;
     private int song;
@@ -215,7 +215,7 @@ public class ShowActivity extends Activity {
                     final Media.Show s = Media.Show.parse(new String(Client.get(at, me, with, "list"), Proto.U8));
                     last = v;
                     post(() -> apply(s));
-                } else post(() -> { if (onScreen >= 0) msg.setVisibility(View.GONE); });
+                } else post(() -> { saidLost = false; if (onScreen >= 0) msg.setVisibility(View.GONE); });
                 fails = 0;
                 if (!sleep(8000)) return;
             } catch (Client.Denied e) { // TV je uklonjen na mobitelu
@@ -264,8 +264,10 @@ public class ShowActivity extends Activity {
     }
 
     private void lost() {
-        if (onScreen >= 0) toast("Mobitel nije na mreži. Čekam ga…");
-        else message("Tražim mobitel…", "Na mobitelu otvori Bash Frame i uključi „Dijeli na TV“.\nMobitel i TV moraju biti na istom Wi-Fi-ju.");
+        if (onScreen >= 0) {
+            if (!saidLost) toast("Mobitel nije na mreži. Čekam ga…");
+            saidLost = true;
+        } else message("Tražim mobitel…", "Na mobitelu otvori Bash Frame i uključi „Dijeli na TV“.\nMobitel i TV moraju biti na istom Wi-Fi-ju.");
     }
 
     private boolean sleep(long ms) {
