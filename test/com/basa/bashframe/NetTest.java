@@ -35,6 +35,12 @@ public class NetTest {
     for(Future<byte[]> x:f) ok(Arrays.equals(x.get(),photo),"paralelno"); ex.shutdown();
     Client.Phone q=Client.find(null,"p1",true); System.out.println("pretraga mreze: "+(q==null?"nije nadjen (nema LAN adrese u ovom okruzenju?)":q.host));
     ok(!Server.local(java.net.InetAddress.getByName("8.8.8.8")),"javna adresa odbijena");
-    s.stop(); System.exit(0);
+    ok(Client.probe("127.0.0.1").equals("ok"),"provjera: radi");
+    s.stop(); Thread.sleep(300);
+    ok(Client.probe("127.0.0.1").equals("off"),"provjera: ugaseno");
+    byte[] ip={(byte)192,(byte)168,5,20};
+    ok(Client.hosts(ip,24).size()==253&&Client.hosts(ip,24).get(0).equals("192.168.5.1"),"mreza /24");
+    ok(Client.hosts(ip,22).size()==1021&&Client.hosts(ip,22).get(0).equals("192.168.4.1"),"mreza /22");
+    System.exit(0);
   }
 }

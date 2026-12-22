@@ -37,6 +37,30 @@ final class Client {
         } catch (Exception e) { return null; }
     }
 
+    /** Zašto se ne može spojiti: "ok", "off" (mobitel se vidi, dijeljenje ugašeno), "blocked" (nema odgovora). */
+    static String probe(String host) {
+        try (Socket s = connect(host, 5000, 4000)) {
+            Proto.line(s.getOutputStream(), "HELLO");
+            return Proto.readLine(s.getInputStream(), 512).startsWith(Proto.MAGIC + " ") ? "ok" : "off";
+        } catch (ConnectException e) {
+            String m = String.valueOf(e.getMessage()).toLowerCase(Locale.ROOT);
+            return m.contains("refused") ? "off" : "blocked";
+        } catch (Exception e) { return "blocked"; }
+    }
+
+    /** Adrese na Wi-Fi-ju, kablu ili hotspotu (bez mobilnog interneta i VPN-a). */
+    static List<String> addresses() {
+        List<String> r = new ArrayList<>();
+        try {
+            for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!n.isUp() || !n.getName().matches("(wlan|swlan|ap|softap|eth|wifi|br).*")) continue;
+                for (InetAddress a : Collections.list(n.getInetAddresses()))
+                    if (a instanceof Inet4Address && a.isSiteLocalAddress()) r.add(a.getHostAddress());
+            }
+        } catch (SocketException ignored) {}
+        return r;
+    }
+
     /** Vraća ključ ili null ako je vlasnik odbio. */
     static byte[] pair(String host, String tvId, String tvName, CodeShown ui) throws Exception {
         try (Socket s = connect(host, 4000, 130000)) {
@@ -115,19 +139,15 @@ final class Client {
         return null;
     }
 
-    /** Rezerva kad ruter blokira broadcast: provjeri 254 adrese u svojoj mreži. */
+    /** Rezerva kad ruter blokira broadcast: provjeri sve adrese u svojoj mreži (do 1022). */
     private static Phone scan(final String wantId) {
         ExecutorService ex = Executors.newFixedThreadPool(32);
         try {
             CompletionService<Phone> cs = new ExecutorCompletionService<>(ex);
             int n = 0;
             for (InterfaceAddress a : lan()) {
-                final String me = a.getAddress().getHostAddress();
-                final String base = me.substring(0, me.lastIndexOf('.') + 1);
-                for (int i = 1; i < 255; i++) {
-                    final String h = base + i;
-                    if (h.equals(me)) continue;
-                    cs.submit(() -> hello(h, 700));
+                for (final String h : hosts(a.getAddress().getAddress(), a.getNetworkPrefixLength())) {
+                    cs.submit(() -> hello(h, 1200));
                     n++;
                 }
             }
@@ -138,6 +158,18 @@ final class Client {
         } catch (InterruptedException | ExecutionException ignored) {
         } finally { ex.shutdownNow(); }
         return null;
+    }
+
+    static List<String> hosts(byte[] ip, int prefix) {
+        int p = Math.max(22, Math.min(prefix <= 0 ? 24 : prefix, 30));
+        int me = (ip[0] & 255) << 24 | (ip[1] & 255) << 16 | (ip[2] & 255) << 8 | (ip[3] & 255);
+        int size = 1 << (32 - p), net = me & -size;
+        List<String> r = new ArrayList<>();
+        for (int i = 1; i < size - 1; i++) {
+            int x = net + i;
+            if (x != me) r.add((x >>> 24) + "." + (x >> 16 & 255) + "." + (x >> 8 & 255) + "." + (x & 255));
+        }
+        return r;
     }
 
     private static List<InterfaceAddress> lan() {

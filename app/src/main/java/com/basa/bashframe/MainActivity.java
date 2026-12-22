@@ -84,7 +84,9 @@ public class MainActivity extends Activity {
         String t;
         if (!ServeService.running) t = ServeService.error != null ? ServeService.error : "Isključeno";
         else {
-            t = "Uključeno. Otvori Bash Frame na TV-u.";
+            java.util.List<String> ip = Client.addresses();
+            t = ip.isEmpty() ? "Mobitel nije na Wi-Fi-ju. Spoji ga na istu mrežu kao TV."
+                    : "Uključeno. Otvori Bash Frame na TV-u.\nAdresa mobitela: " + android.text.TextUtils.join(" ili ", ip);
             long now = System.currentTimeMillis();
             for (Map.Entry<String, Long> e : ServeService.seen.entrySet())
                 if (now - e.getValue() < 30000)

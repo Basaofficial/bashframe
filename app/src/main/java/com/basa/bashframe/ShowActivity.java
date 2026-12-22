@@ -39,7 +39,7 @@ public class ShowActivity extends Activity {
     private ImageView back, frontA, frontB;
     private TextView clock, date, caption, msgTitle, msgText, toast;
     private LinearLayout info, msg;
-    private boolean infoOn = true, saidLost;
+    private boolean infoOn = true, saidLost, manual;
 
     private MediaPlayer player;
     private int song;
@@ -113,7 +113,7 @@ public class ShowActivity extends Activity {
         root.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_UP) {
                 float x = e.getX() / v.getWidth();
-                if (x < 0.3f) step(-1); else if (x > 0.7f) step(1); else pause();
+                if (x < 0.3f) step(-1); else if (x > 0.7f) step(1); else if (!local && host == null && onScreen < 0) askAddress(); else pause();
             }
             return true;
         });
@@ -267,7 +267,51 @@ public class ShowActivity extends Activity {
         if (onScreen >= 0) {
             if (!saidLost) toast("Mobitel nije na mreži. Čekam ga…");
             saidLost = true;
-        } else message("Tražim mobitel…", "Na mobitelu otvori Bash Frame i uključi „Dijeli na TV“.\nMobitel i TV moraju biti na istom Wi-Fi-ju.");
+        } else if (!manual) {
+            List<String> ip = Client.addresses();
+            message("Tražim mobitel…", ip.isEmpty()
+                    ? "TV nije spojen na mrežu.\nSpoji ga na isti Wi-Fi kao mobitel."
+                    : "Na mobitelu otvori Bash Frame i uključi „Dijeli na TV“.\nAdresa ovog TV-a: " + ip.get(0)
+                            + "\n\nNe nalazi ga? Pritisni OK i upiši adresu mobitela.");
+        }
+    }
+
+    /** Ručno spajanje: kaže tačno gdje zapinje. */
+    private void askAddress() {
+        final EditText in = new EditText(this);
+        in.setSingleLine(true);
+        in.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+        List<String> ip = Client.addresses();
+        String base = ip.isEmpty() ? "192.168." : ip.get(0).substring(0, ip.get(0).lastIndexOf('.') + 1);
+        in.setText(base);
+        in.setSelection(base.length());
+        manual = true;
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Adresa mobitela")
+                .setMessage("Piše na mobitelu u Bash Frameu, ispod prekidača.").setView(in)
+                .setPositiveButton("Spoji", (d, x) -> {
+                    final String a = in.getText().toString().trim();
+                    if (!a.matches("\\d{1,3}(\\.\\d{1,3}){3}")) {
+                        manual = false;
+                        toast("Adresa nije potpuna");
+                        return;
+                    }
+                    message("Provjeravam " + a, "Samo trenutak…");
+                    new Thread(() -> {
+                        final String r = Client.probe(a);
+                        if (r.equals("ok")) {
+                            Prefs.sp(this).edit().putString("host", a).commit();
+                            post(() -> { manual = false; message("Mobitel je pronađen", "Spajam se…"); });
+                            return;
+                        }
+                        post(() -> {
+                            if (r.equals("off")) message("Mobitel se vidi, ali dijeljenje ne radi",
+                                    "Na mobitelu isključi pa uključi „Dijeli na TV“.");
+                            else message("Mobitel ne odgovara", "Adresa je pogrešna ili ruter ne dozvoljava da se uređaji vide."
+                                    + "\nProvjeri adresu ili spoji TV na hotspot mobitela.");
+                            h.postDelayed(() -> manual = false, 15000);
+                        });
+                    }, "okvir-provjera").start();
+                }).setOnCancelListener(d -> manual = false).show();
     }
 
     private boolean sleep(long ms) {
@@ -513,7 +557,7 @@ public class ShowActivity extends Activity {
             case KeyEvent.KEYCODE_DPAD_RIGHT: case KeyEvent.KEYCODE_MEDIA_NEXT: step(1); return true;
             case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_MEDIA_PREVIOUS: step(-1); return true;
             case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_SPACE:
-            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: if (e.getRepeatCount() == 0) pause(); return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: if (e.getRepeatCount() == 0) { if (!local && host == null && onScreen < 0) askAddress(); else pause(); } return true;
             case KeyEvent.KEYCODE_DPAD_UP:
                 infoOn = !infoOn;
                 info.setVisibility(infoOn && show != null && show.clock && !order.isEmpty() ? View.VISIBLE : View.GONE);
